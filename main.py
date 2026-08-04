@@ -764,6 +764,7 @@ def daemon_start() -> None:
     os.dup2(devnull, 2)
     os.close(devnull)
 
+    os.environ["TQDM_DISABLE"] = "1"  # no terminal; suppress progress bars
     setup_logging(config.MANAGER_LOG_FILE, level=config.LOG_LEVEL)
     from src.scheduler import DaemonScheduler
     DaemonScheduler().run()
@@ -822,6 +823,8 @@ def daemon_run() -> None:
         _err("Daemon is already running in the background.")
         sys.exit(1)
 
+    if not sys.stderr.isatty():
+        os.environ["TQDM_DISABLE"] = "1"  # keep progress bars out of the journal
     setup_logging(config.MANAGER_LOG_FILE, level=config.LOG_LEVEL)
     _info("Starting bedmin scheduler (foreground mode). Press Ctrl-C to stop.")
     from src.scheduler import DaemonScheduler
