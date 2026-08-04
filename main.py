@@ -36,7 +36,7 @@ def _backup_retention_summary(s) -> str:
         if s.retention_monthly_months:
             parts.append(f"{s.retention_monthly_months}m monthly")
         return ", ".join(parts)
-    return "no rotation (manual)"
+    return "none (backups accumulate)"
 
 
 
@@ -190,7 +190,15 @@ def server_info(name: str) -> None:
     click.echo(f"  Port:      {s.port}")
     click.echo(f"  Created:   {s.created_at}")
     click.echo(f"  Updated:   {s.updated_at}")
-    click.echo(f"  Backups:   {_backup_retention_summary(s)}")
+    if s.auto_backup:
+        backup_str = f"auto, every {s.backup_interval_hours}h"
+        if s.skip_unchanged_backup:
+            backup_str += ", skip unchanged"
+    else:
+        backup_str = "manual only"
+    click.echo(f"  Backups:   {backup_str}")
+    click.echo(f"  Retention: {_backup_retention_summary(s)}")
+    click.echo(f"  Updates:   auto, every {s.update_interval_hours}h" if s.auto_update else "  Updates:   manual only")
 
     if st["running"]:
         click.echo(f"\n  Status:    {click.style('RUNNING', fg='green')} (PID {st['pid']})")
@@ -243,6 +251,10 @@ def server_delete(name: str, do_stop: bool, yes: bool, keep_files: bool) -> None
 @click.argument("name")
 @click.option("--auto-backup/--no-auto-backup", default=None, help="Enable/disable scheduled backups.")
 @click.option("--backup-interval", type=int, default=None, metavar="HOURS", help="Hours between auto-backups.")
+@click.option("--skip-unchanged/--no-skip-unchanged", default=None, help="Skip auto-backups when the server data is unchanged.")
+@click.option("--retention-daily", type=int, default=None, metavar="DAYS", help="Keep all backups from the last N days (0 disables pruning).")
+@click.option("--retention-weekly", type=int, default=None, metavar="WEEKS", help="Beyond the daily window, keep one backup per week for N weeks.")
+@click.option("--retention-monthly", type=int, default=None, metavar="MONTHS", help="Beyond the weekly window, keep one backup per month for N months.")
 @click.option("--auto-update/--no-auto-update", default=None, help="Enable/disable scheduled updates.")
 @click.option("--update-interval", type=int, default=None, metavar="HOURS", help="Hours between update checks.")
 @click.option("--port", type=int, default=None, help="Change the server port.")
@@ -250,6 +262,10 @@ def server_configure(
     name: str,
     auto_backup: bool | None,
     backup_interval: int | None,
+    skip_unchanged: bool | None,
+    retention_daily: int | None,
+    retention_weekly: int | None,
+    retention_monthly: int | None,
     auto_update: bool | None,
     update_interval: int | None,
     port: int | None,
@@ -266,6 +282,18 @@ def server_configure(
             _err("--backup-interval must be at least 1 hour.")
             sys.exit(1)
         updates["backup_interval_hours"] = backup_interval
+    if skip_unchanged is not None:
+        updates["skip_unchanged_backup"] = skip_unchanged
+    for flag, value, key in [
+        ("--retention-daily", retention_daily, "retention_daily_days"),
+        ("--retention-weekly", retention_weekly, "retention_weekly_weeks"),
+        ("--retention-monthly", retention_monthly, "retention_monthly_months"),
+    ]:
+        if value is not None:
+            if value < 0:
+                _err(f"{flag} must be 0 or greater.")
+                sys.exit(1)
+            updates[key] = value
     if auto_update is not None:
         updates["auto_update"] = auto_update
     if update_interval is not None:
@@ -278,21 +306,11 @@ def server_configure(
         _patch_port(s, port)
 
     if not updates:
-        tiered = s.retention_daily_days > 0
-        if tiered:
-            retention_str = (
-                f"{s.retention_daily_days}d daily"
-                + (f", {s.retention_weekly_weeks}w weekly" if s.retention_weekly_weeks else "")
-                + (f", {s.retention_monthly_months}m monthly" if s.retention_monthly_months else "")
-            )
         _info(click.style(f"\n  Schedule config for '{name}':", bold=True))
         _info(f"  Auto-backup:     {'enabled' if s.auto_backup else 'disabled'}")
         _info(f"  Backup interval: every {s.backup_interval_hours}h")
         _info(f"  Skip unchanged:  {'yes' if s.skip_unchanged_backup else 'no'}")
-        if tiered:
-            _info(f"  Retention:       {retention_str}")
-        else:
-            _info(f"  Retention:       disabled (backups accumulate)")
+        _info(f"  Retention:       {_backup_retention_summary(s)}")
         _info(f"  Auto-update:     {'enabled' if s.auto_update else 'disabled'}")
         _info(f"  Update interval: every {s.update_interval_hours}h")
         _info(f"  Port:            {s.port}\n")

@@ -109,11 +109,15 @@ bedmin server delete NAME [--stop] [--yes] [--keep-files]
 |---|---|
 | `--auto-backup / --no-auto-backup` | Enable scheduled backups |
 | `--backup-interval HOURS` | Hours between backups (default: 24) |
+| `--skip-unchanged / --no-skip-unchanged` | Skip auto-backups when the server data is unchanged |
+| `--retention-daily DAYS` | Keep all backups from the last N days (0 disables pruning) |
+| `--retention-weekly WEEKS` | Beyond the daily window, keep one backup per week for N weeks |
+| `--retention-monthly MONTHS` | Beyond the weekly window, keep one backup per month for N months |
 | `--auto-update / --no-auto-update` | Enable scheduled updates |
 | `--update-interval HOURS` | Hours between update checks (default: 168) |
 | `--port PORT` | Change the server port |
 
-Advanced backup options (`skip_unchanged_backup`, `retention_daily_days`, etc.) are set by editing `~/.config/bedmin/servers.json` directly — see [Backup retention](#backup-retention) below.
+See [Backup retention](#backup-retention) below for how the retention tiers interact.
 
 ### Lifecycle
 
@@ -171,23 +175,21 @@ bedmin backup delete NAME BACKUP_FILE [--yes]
 
 ### Backup retention
 
-Retention and deduplication are configured per-server in `~/.config/bedmin/servers.json`.
+Retention and deduplication are configured per-server via `bedmin server configure`.
 
 **Skip unchanged backups** — skip the backup if nothing has changed since the last one (based on file modification times and sizes):
 
-```json
-"skip_unchanged_backup": true
+```bash
+bedmin server configure NAME --skip-unchanged
 ```
 
 **Tiered retention** — keep all backups within a daily window, then one per week, then one per month. Backups beyond all windows are pruned automatically after each backup run:
 
-```json
-"retention_daily_days": 7,
-"retention_weekly_weeks": 4,
-"retention_monthly_months": 12
+```bash
+bedmin server configure NAME --retention-daily 7 --retention-weekly 4 --retention-monthly 12
 ```
 
-Any tier can be omitted or set to `0`. If `retention_daily_days` is `0` (the default), no automatic pruning occurs and backups accumulate until deleted manually.
+Any tier can be left unset or set to `0`. If `--retention-daily` is `0` (the default), no automatic pruning occurs and backups accumulate until deleted manually.
 
 ### Players
 
