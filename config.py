@@ -12,11 +12,21 @@ MANAGER_LOG_FILE = LOG_DIR / "bedmin.log"
 DAEMON_SOCKET = CONFIG_DIR / "daemon.sock"
 
 # --- Mojang Download ---
-MOJANG_DOWNLOAD_PAGE = "https://www.minecraft.net/en-us/download/server/bedrock"
-BEDROCK_URL_PATTERN = r"https://www\.minecraft\.net/bedrockdedicatedserver/bin-linux/bedrock-server-[\d.]+\.zip"
+# Official download-links API — the endpoint minecraft.net's own download page
+# calls. Both hosts serve identical payloads; they are tried in order.
+BEDROCK_LINKS_API_URLS = (
+    "https://net.web.minecraft-services.net/api/v1.0/download/links",
+    "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links",
+)
+BEDROCK_LINUX_DOWNLOAD_TYPE = "serverBedrockLinux"
+# Download URLs from any source must start with this prefix; anything else is
+# rejected rather than fetched.
+BEDROCK_LINUX_URL_PREFIX = "https://www.minecraft.net/bedrockdedicatedserver/bin-linux/"
 DOWNLOAD_TIMEOUT = 120  # seconds
 DOWNLOAD_CHUNK_SIZE = 8192
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+# Plain identifying UA for API/wiki calls (the wiki 403s on browser-spoofed UAs)
+API_USER_AGENT = "bedmin/1.0 (Linux)"
 
 # --- Per-Server Filenames ---
 # Config/state files that must survive server updates (never overwritten on re-extract)

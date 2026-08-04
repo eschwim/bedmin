@@ -10,11 +10,13 @@ import requests
 from tqdm import tqdm
 
 from config import (
-    BEDROCK_URL_PATTERN,
+    API_USER_AGENT,
+    BEDROCK_LINKS_API_URLS,
+    BEDROCK_LINUX_DOWNLOAD_TYPE,
+    BEDROCK_LINUX_URL_PREFIX,
     DOWNLOAD_CHUNK_SIZE,
     DOWNLOAD_TIMEOUT,
     MAX_RETRIES,
-    MOJANG_DOWNLOAD_PAGE,
     PRESERVED_SERVER_FILES,
     REQUEST_TIMEOUT,
     RETRY_BACKOFF,
@@ -40,19 +42,61 @@ class BedrockDownloader:
     def get_latest_version_url(self) -> tuple[str, str]:
         """
         Return (version, download_url) for the latest Bedrock Dedicated Server.
-        Primary source: Minecraft Wiki API (reliable, no JS rendering required).
-        Fallback: Mojang download page scrape.
+
+        Primary source: Minecraft's official download-links API — the same
+        endpoint minecraft.net's download page calls.
+        Fallback: the Minecraft Wiki, which can lag official releases.
         """
+        try:
+            return self._version_from_api()
+        except Exception as exc:
+            logger.warning(
+                "Download links API failed (%s), falling back to the Minecraft Wiki...", exc
+            )
         try:
             return self._version_from_wiki()
         except Exception as exc:
-            logger.warning("Wiki API failed (%s), falling back to Mojang page...", exc)
-            return self._version_from_mojang_page()
+            raise RuntimeError(
+                f"Could not determine the latest Bedrock server version: {exc}\n\n"
+                "Pass a direct URL to skip version detection:\n"
+                "  bedmin server create --name NAME "
+                "--url https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-X.Y.Z.zip"
+            ) from exc
+
+    def _version_from_api(self) -> tuple[str, str]:
+        """Query the official download-links API for the Linux server URL."""
+        logger.info("Fetching latest Bedrock server version from the Minecraft download API...")
+        last_error: Exception | None = None
+
+        for api_url in BEDROCK_LINKS_API_URLS:
+            try:
+                resp = requests.get(
+                    api_url,
+                    headers={"User-Agent": API_USER_AGENT},
+                    timeout=REQUEST_TIMEOUT,
+                )
+                resp.raise_for_status()
+                links = resp.json()["result"]["links"]
+                url = next(
+                    link["downloadUrl"]
+                    for link in links
+                    if link.get("downloadType") == BEDROCK_LINUX_DOWNLOAD_TYPE
+                )
+            except (requests.RequestException, ValueError, KeyError, TypeError, StopIteration) as exc:
+                logger.debug("Download API host %s unusable: %r", api_url, exc)
+                last_error = exc
+                continue
+
+            version = self._version_from_download_url(url)
+            logger.info("Latest version (from download API): %s", version)
+            return version, url
+
+        raise RuntimeError(f"No usable response from the download API ({last_error!r})")
 
     def _version_from_wiki(self) -> tuple[str, str]:
         """Query the Minecraft Wiki MediaWiki API for the latest Linux server URL."""
         logger.info("Fetching latest Bedrock server version from Minecraft Wiki...")
-        # Use a plain session for the wiki — browser-spoofing headers cause 403 there
+        # Use a plain UA for the wiki — browser-spoofing headers cause 403 there
         resp = requests.get(
             "https://minecraft.wiki/api.php",
             params={
@@ -61,61 +105,40 @@ class BedrockDownloader:
                 "prop": "wikitext",
                 "format": "json",
             },
-            headers={"User-Agent": "bedmin/1.0 (Linux)"},
+            headers={"User-Agent": API_USER_AGENT},
             timeout=REQUEST_TIMEOUT,
         )
         resp.raise_for_status()
 
         wikitext = resp.json()["parse"]["wikitext"]["*"]
         versions = re.findall(
-            r"https://www\.minecraft\.net/bedrockdedicatedserver/bin-linux/"
-            r"bedrock-server-([\d.]+)\.zip",
+            re.escape(BEDROCK_LINUX_URL_PREFIX) + r"bedrock-server-([\d.]+)\.zip",
             wikitext,
         )
         if not versions:
             raise RuntimeError("No Linux server URLs found in wiki page.")
 
         latest = sorted(versions, key=lambda v: tuple(int(x) for x in v.split(".")))[-1]
-        url = f"https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-{latest}.zip"
+        url = f"{BEDROCK_LINUX_URL_PREFIX}bedrock-server-{latest}.zip"
         logger.info("Latest version (from wiki): %s", latest)
         return latest, url
 
-    def _version_from_mojang_page(self) -> tuple[str, str]:
-        """Scrape the Mojang download page for the latest Linux server URL."""
-        logger.info("Fetching latest Bedrock server version from Mojang page...")
-        resp: requests.Response | None = None
-        for attempt in range(1, MAX_RETRIES + 1):
-            try:
-                resp = self._session.get(MOJANG_DOWNLOAD_PAGE, timeout=REQUEST_TIMEOUT)
-                resp.raise_for_status()
-                break
-            except requests.RequestException as exc:
-                if attempt == MAX_RETRIES:
-                    raise RuntimeError(
-                        f"Failed to fetch Mojang download page after {MAX_RETRIES} attempts: {exc}\n\n"
-                        "Pass a direct URL to skip version detection:\n"
-                        "  bedmin server create --name NAME "
-                        "--url https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-X.Y.Z.zip"
-                    ) from exc
-                import time
-                logger.warning(
-                    "Attempt %d/%d failed, retrying in %ds...", attempt, MAX_RETRIES, RETRY_BACKOFF * attempt
-                )
-                time.sleep(RETRY_BACKOFF * attempt)
+    @staticmethod
+    def _version_from_download_url(url: str) -> str:
+        """Return the version from an official Linux server URL, rejecting anything else.
 
-        assert resp is not None
-        match = re.search(BEDROCK_URL_PATTERN, resp.text)
-        if not match:
+        Guards against a compromised or spoofed source pointing the download
+        somewhere other than Mojang's own release path.
+        """
+        if not isinstance(url, str) or not url.startswith(BEDROCK_LINUX_URL_PREFIX):
             raise RuntimeError(
-                f"Could not find Bedrock Linux download URL on {MOJANG_DOWNLOAD_PAGE}. "
-                "The page may require JavaScript rendering."
+                f"Refusing download URL outside {BEDROCK_LINUX_URL_PREFIX}: {url!r}"
             )
-
-        url = match.group(0)
-        ver_match = re.search(r"bedrock-server-([\d.]+)\.zip", url)
-        version = ver_match.group(1) if ver_match else "unknown"
-        logger.info("Latest version (from Mojang page): %s", version)
-        return version, url
+        filename = url[len(BEDROCK_LINUX_URL_PREFIX):]
+        match = re.fullmatch(r"bedrock-server-([\d.]+)\.zip", filename)
+        if not match:
+            raise RuntimeError(f"Unexpected download filename: {filename!r}")
+        return match.group(1)
 
     def download(self, url: str, version: str, dest_dir: Path, force: bool = False) -> Path:
         """

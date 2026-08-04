@@ -162,6 +162,14 @@ The server is stopped, updated, and restarted automatically if it was running.
 `server.properties`, `allowlist.json`, and `permissions.json` are preserved
 across updates; all other server files are replaced.
 
+Version detection queries Minecraft's official download-links API
+(`net.web.minecraft-services.net`, the endpoint minecraft.net's download page
+itself calls), falling back to the Minecraft Wiki if that is unreachable. The
+wiki can lag official releases, so the fallback may report an older version.
+Download URLs from either source are rejected unless they point at Mojang's
+`bedrockdedicatedserver/bin-linux/` release path. Pass `--url` to skip
+detection entirely.
+
 ### Backups
 
 Backups are stored in `<server-dir>/backups/` as timestamped zip files.
