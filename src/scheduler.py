@@ -16,7 +16,7 @@ from pathlib import Path
 
 import config
 from src.backup_manager import BackupManager
-from src.downloader import BedrockDownloader
+from src.downloader import BedrockDownloader, is_newer_version
 from src.process_manager import ProcessManager
 from src.registry import ServerRegistry
 
@@ -300,8 +300,24 @@ class DaemonScheduler:
             downloader = BedrockDownloader(config.CACHE_DIR)
             version, url = downloader.get_latest_version_url()
 
-            if version == server.version:
-                logger.info("'%s' is already up to date (%s)", server_name, version)
+            newer = is_newer_version(version, server.version)
+            if newer is None:
+                logger.warning(
+                    "Skipping update for '%s': cannot compare installed version %r with "
+                    "detected %r. Install explicitly with 'bedmin update %s --version VERSION'.",
+                    server_name, server.version, version, server_name,
+                )
+                return
+            if not newer:
+                if version == server.version:
+                    logger.info("'%s' is already up to date (%s)", server_name, version)
+                else:
+                    logger.warning(
+                        "Skipping update for '%s': detected version %s is OLDER than the "
+                        "installed %s. The version source is likely stale; refusing to "
+                        "downgrade automatically.",
+                        server_name, version, server.version,
+                    )
                 return
 
             logger.info("Updating '%s': %s → %s", server_name, server.version, version)

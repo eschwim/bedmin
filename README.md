@@ -170,6 +170,11 @@ Download URLs from either source are rejected unless they point at Mojang's
 `bedrockdedicatedserver/bin-linux/` release path. Pass `--url` to skip
 detection entirely.
 
+Automatic updates only ever move forward: if the detected version is older than
+what is installed (a stale source) or the two cannot be compared, the update is
+skipped with a warning rather than downgrading. To install an older build
+deliberately, pass it explicitly with `--version`.
+
 ### Backups
 
 Backups are stored in `<server-dir>/backups/` as timestamped zip files.

@@ -12,7 +12,7 @@ import click
 import config
 from src import ipc
 from src.backup_manager import BackupManager
-from src.downloader import BedrockDownloader
+from src.downloader import BedrockDownloader, is_newer_version
 from src.log_manager import LogManager
 from src.logging_setup import setup_logging
 from src.player_manager import PlayerManager
@@ -485,8 +485,28 @@ def update(name: str, version_pin: str | None, direct_url: str | None, backup_fi
         else:
             version, url = downloader.get_latest_version_url()
 
-        if version == s.version and not (version_pin or direct_url):
-            _ok(f"Server '{name}' is already at the latest version ({version}).")
+        # An explicit --version/--url is a deliberate choice (including a
+        # downgrade); only guard automatic "latest" resolution.
+        skip_msg: str | None = None
+        if not (version_pin or direct_url):
+            newer = is_newer_version(version, s.version)
+            if newer is None:
+                skip_msg = (
+                    f"Cannot compare installed version '{s.version}' with detected "
+                    f"'{version}'. Use --version to install a specific build."
+                )
+            elif not newer:
+                if version == s.version:
+                    skip_msg = f"Server '{name}' is already at the latest version ({version})."
+                else:
+                    skip_msg = (
+                        f"Detected version {version} is older than the installed {s.version} — "
+                        f"not downgrading. The version source may be stale; run with "
+                        f"--version {version} to install it deliberately."
+                    )
+
+        if skip_msg:
+            _ok(skip_msg)
             if was_running:
                 try:
                     resp = ipc.request("start", server=name)

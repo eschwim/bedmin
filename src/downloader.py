@@ -27,6 +27,28 @@ from config import (
 logger = logging.getLogger(__name__)
 
 
+def parse_version(version: str) -> tuple[int, ...] | None:
+    """Return a comparable tuple for a dotted version string, or None if unparseable."""
+    if not isinstance(version, str) or not version.strip():
+        return None
+    try:
+        return tuple(int(part) for part in version.strip().split("."))
+    except ValueError:
+        return None
+
+
+def is_newer_version(candidate: str, installed: str) -> bool | None:
+    """Whether candidate is a strictly newer release than installed.
+
+    Returns None when either version cannot be parsed, so callers can refuse to
+    act on an ambiguous comparison rather than guessing.
+    """
+    new, current = parse_version(candidate), parse_version(installed)
+    if new is None or current is None:
+        return None
+    return new > current
+
+
 class BedrockDownloader:
     def __init__(self, cache_dir: Path) -> None:
         self._cache = cache_dir
