@@ -19,6 +19,8 @@ DOWNLOAD_CHUNK_SIZE = 8192
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
 # --- Per-Server Filenames ---
+# Config/state files that must survive server updates (never overwritten on re-extract)
+PRESERVED_SERVER_FILES = ("server.properties", "allowlist.json", "permissions.json")
 PID_FILENAME = "server.pid"
 STDIN_FIFO_NAME = "manager.stdin.fifo"
 SERVER_LOG_NAME = "logs/server.log"

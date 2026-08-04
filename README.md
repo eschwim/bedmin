@@ -155,6 +155,8 @@ bedmin update NAME --backup-first       # Backup before updating
 ```
 
 The server is stopped, updated, and restarted automatically if it was running.
+`server.properties`, `allowlist.json`, and `permissions.json` are preserved
+across updates; all other server files are replaced.
 
 ### Backups
 

@@ -15,6 +15,7 @@ from config import (
     DOWNLOAD_TIMEOUT,
     MAX_RETRIES,
     MOJANG_DOWNLOAD_PAGE,
+    PRESERVED_SERVER_FILES,
     REQUEST_TIMEOUT,
     RETRY_BACKOFF,
     USER_AGENT,
@@ -188,6 +189,8 @@ class BedrockDownloader:
         with zipfile.ZipFile(zip_path) as zf:
             members = zf.namelist()
             for member in tqdm(members, desc="Extracting", unit="file"):
+                if member in PRESERVED_SERVER_FILES and (dest_dir / member).exists():
+                    continue
                 zf.extract(member, dest_dir)
 
     def _get_cached_zip(self, version: str) -> Path | None:

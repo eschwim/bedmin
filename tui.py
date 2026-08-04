@@ -696,6 +696,12 @@ class PropertiesTab(Widget):
             new_lines.append(line)
         self.server.server_properties.write_text("\n".join(new_lines) + "\n")
 
+        # Keep the registry (and status display) in sync with server-port
+        new_port = values.get("server-port", "")
+        if new_port.isdigit() and int(new_port) != self.server.port:
+            self.server.port = int(new_port)
+            _registry.update_server(self.server.name, {"port": self.server.port})
+
     @on(DataTable.RowSelected)
     def on_row_selected(self, event: DataTable.RowSelected) -> None:
         row = event.cursor_row
@@ -870,6 +876,7 @@ class ServerPanel(Widget):
             self.app.notify("server.properties saved.", title="Saved")
         except NoMatches:
             pass
+        self.poll_status()
 
     @on(Button.Pressed, "#btn-props-reload")
     def handle_props_reload(self) -> None:
