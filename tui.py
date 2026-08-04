@@ -38,6 +38,7 @@ from textual.widgets import (
     ListView,
     RichLog,
     Static,
+    Switch,
     TabbedContent,
     TabPane,
 )
@@ -581,6 +582,115 @@ class BackupsTab(Widget):
 
 
 # ---------------------------------------------------------------------------
+# Schedule tab
+# ---------------------------------------------------------------------------
+
+class ScheduleTab(Widget):
+    """Configure auto-backup / auto-update scheduling and backup retention."""
+
+    # (widget id, label, attribute, minimum allowed value)
+    NUMERIC_FIELDS = [
+        ("sched-backup-interval",   "Interval (hours)",       "backup_interval_hours",    1),
+        ("sched-retention-daily",   "Keep all for (days)",    "retention_daily_days",     0),
+        ("sched-retention-weekly",  "Then weekly for (weeks)", "retention_weekly_weeks",  0),
+        ("sched-retention-monthly", "Then monthly for (months)", "retention_monthly_months", 0),
+        ("sched-update-interval",   "Check every (hours)",    "update_interval_hours",    1),
+    ]
+
+    def __init__(self, server: ServerInstance) -> None:
+        super().__init__()
+        self.server = server
+
+    def _num_row(self, widget_id: str, label: str, attr: str) -> ComposeResult:
+        with Horizontal(classes="schedule-row"):
+            yield Label(label, classes="schedule-label")
+            yield Input(
+                value=str(getattr(self.server, attr)),
+                restrict=r"[0-9]*",
+                id=widget_id,
+                classes="schedule-input",
+            )
+
+    def compose(self) -> ComposeResult:
+        s = self.server
+        with ScrollableContainer(id="schedule-form"):
+            yield Label("[bold]Automatic backups[/]", classes="schedule-heading")
+            with Horizontal(classes="schedule-row"):
+                yield Label("Enabled", classes="schedule-label")
+                yield Switch(value=s.auto_backup, id="sched-auto-backup")
+            yield from self._num_row(
+                "sched-backup-interval", "Interval (hours)", "backup_interval_hours"
+            )
+            with Horizontal(classes="schedule-row"):
+                yield Label("Skip if unchanged", classes="schedule-label")
+                yield Switch(value=s.skip_unchanged_backup, id="sched-skip-unchanged")
+
+            yield Label("[bold]Backup retention[/]", classes="schedule-heading")
+            yield Label(
+                "[dim]Keep every backup within the daily window, then one per week, "
+                "then one per month. Older backups are pruned after each run; "
+                "0 days disables pruning entirely.[/]",
+                classes="schedule-hint",
+            )
+            yield from self._num_row(
+                "sched-retention-daily", "Keep all for (days)", "retention_daily_days"
+            )
+            yield from self._num_row(
+                "sched-retention-weekly", "Then weekly for (weeks)", "retention_weekly_weeks"
+            )
+            yield from self._num_row(
+                "sched-retention-monthly", "Then monthly for (months)", "retention_monthly_months"
+            )
+
+            yield Label("[bold]Automatic updates[/]", classes="schedule-heading")
+            with Horizontal(classes="schedule-row"):
+                yield Label("Enabled", classes="schedule-label")
+                yield Switch(value=s.auto_update, id="sched-auto-update")
+            yield from self._num_row(
+                "sched-update-interval", "Check every (hours)", "update_interval_hours"
+            )
+
+        with Horizontal(id="schedule-action-bar"):
+            yield Button("Save",   id="btn-schedule-save",   variant="success")
+            yield Button("Reload", id="btn-schedule-reload", variant="default")
+
+    def load_settings(self) -> None:
+        """Re-read the registry and reset every field to the stored values."""
+        stored = _registry.get_server(self.server.name)
+        if stored is None:
+            return
+        self.server = stored
+        self.query_one("#sched-auto-backup", Switch).value = stored.auto_backup
+        self.query_one("#sched-skip-unchanged", Switch).value = stored.skip_unchanged_backup
+        self.query_one("#sched-auto-update", Switch).value = stored.auto_update
+        for widget_id, _label, attr, _min_val in self.NUMERIC_FIELDS:
+            self.query_one(f"#{widget_id}", Input).value = str(getattr(stored, attr))
+
+    def save_settings(self) -> bool:
+        """Validate and persist the form. Returns False (and notifies) on bad input."""
+        updates: dict[str, object] = {
+            "auto_backup": self.query_one("#sched-auto-backup", Switch).value,
+            "skip_unchanged_backup": self.query_one("#sched-skip-unchanged", Switch).value,
+            "auto_update": self.query_one("#sched-auto-update", Switch).value,
+        }
+        for widget_id, label, attr, min_val in self.NUMERIC_FIELDS:
+            raw = self.query_one(f"#{widget_id}", Input).value.strip()
+            if not raw.isdigit() or int(raw) < min_val:
+                self.app.notify(
+                    f"{label} must be a number {min_val} or greater.",
+                    title="Invalid value",
+                    severity="error",
+                )
+                return False
+            updates[attr] = int(raw)
+
+        _registry.update_server(self.server.name, updates)
+        for key, value in updates.items():
+            setattr(self.server, key, value)
+        return True
+
+
+# ---------------------------------------------------------------------------
 # Properties tab
 # ---------------------------------------------------------------------------
 
@@ -754,6 +864,8 @@ class ServerPanel(Widget):
                 yield PlayersTab(s)
             with TabPane("Backups", id="tab-backups"):
                 yield BackupsTab(s)
+            with TabPane("Schedule", id="tab-schedule"):
+                yield ScheduleTab(s)
             with TabPane("Properties", id="tab-properties"):
                 yield PropertiesTab(s)
 
@@ -868,6 +980,23 @@ class ServerPanel(Widget):
     def handle_players_refresh(self) -> None:
         with contextlib.suppress(NoMatches):
             self.query_one(PlayersTab).refresh_data()
+
+    @on(Button.Pressed, "#btn-schedule-save")
+    def handle_schedule_save(self) -> None:
+        try:
+            tab = self.query_one(ScheduleTab)
+        except NoMatches:
+            return
+        if tab.save_settings():
+            self.app.notify(
+                "Schedule saved. The daemon applies it within a minute.",
+                title="Saved",
+            )
+
+    @on(Button.Pressed, "#btn-schedule-reload")
+    def handle_schedule_reload(self) -> None:
+        with contextlib.suppress(NoMatches):
+            self.query_one(ScheduleTab).load_settings()
 
     @on(Button.Pressed, "#btn-props-save")
     def handle_props_save(self) -> None:
@@ -1116,7 +1245,7 @@ Tab.-active {
 }
 
 /* ── Ensure tab content fills available space ────────────────── */
-OverviewTab, LogsTab, PlayersTab, BackupsTab, PropertiesTab {
+OverviewTab, LogsTab, PlayersTab, BackupsTab, ScheduleTab, PropertiesTab {
     height: 1fr;
 }
 
@@ -1188,6 +1317,47 @@ OverviewTab, LogsTab, PlayersTab, BackupsTab, PropertiesTab {
 }
 
 #backup-action-bar Button {
+    margin-right: 1;
+}
+
+/* ── Schedule ───────────────────────────────────────────────── */
+#schedule-form {
+    height: 1fr;
+    margin: 1 1 0 1;
+    padding: 0 1;
+}
+
+.schedule-heading {
+    margin: 1 0 0 0;
+    color: $primary-lighten-2;
+}
+
+.schedule-hint {
+    width: 1fr;
+    height: auto;
+    margin-bottom: 1;
+}
+
+.schedule-row {
+    height: 3;
+    align-vertical: middle;
+}
+
+.schedule-label {
+    width: 30;
+    padding-top: 1;
+}
+
+.schedule-input {
+    width: 12;
+}
+
+#schedule-action-bar {
+    height: 3;
+    margin: 0 1 1 1;
+}
+
+#schedule-action-bar Button {
     margin-right: 1;
 }
 

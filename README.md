@@ -10,7 +10,7 @@ A command-line manager for [Minecraft Bedrock Dedicated Server](https://www.mine
 - Live log streaming with colour-coded output
 - Scheduled auto-backup and auto-update via a background daemon
 - Whitelist and permission management
-- Interactive TUI with server overview, logs, players, backups, and properties editor
+- Interactive TUI with server overview, logs, players, backups, schedule config, and properties editor
 - systemd user service integration
 
 ## Requirements
@@ -218,7 +218,7 @@ bedmin-tui
 
 ```
 ┌─────────────┬──────────────────────────────────────────────────────┐
-│  Servers    │  Overview  │  Logs  │  Players  │  Backups  │  Props │
+│  Servers    │ Overview │ Logs │ Players │ Backups │ Schedule │ Props │
 │             │                                                        │
 │  ● myserver │  [server details and controls]                        │
 │  ○ staging  │                                                        │
@@ -244,6 +244,7 @@ bedmin-tui
 - **Logs** — live-streaming log with colour-coded errors, warnings, and player events
 - **Players** — online players, whitelist management, permissions
 - **Backups** — list, create, restore, and delete backups
+- **Schedule** — enable auto-backup and auto-update, set their intervals, toggle skip-if-unchanged, and configure the tiered retention windows (the same settings as `bedmin server configure`)
 - **Properties** — edit `server.properties` with smart field types (dropdowns for enums, integer inputs with range validation, free text for everything else)
 
 ## Configuration
