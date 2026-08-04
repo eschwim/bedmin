@@ -15,6 +15,7 @@ logging.disable(logging.CRITICAL)
 import contextlib
 import re
 import subprocess
+from dataclasses import fields as dataclass_fields
 from datetime import datetime
 from pathlib import Path
 
@@ -70,6 +71,22 @@ def _format_uptime(seconds: int) -> str:
     h, rem = divmod(seconds, 3600)
     m, s = divmod(rem, 60)
     return f"{h}h {m}m {s}s"
+
+
+def _sync_instance(target: ServerInstance, source: ServerInstance) -> bool:
+    """Copy stored values onto an existing instance in place; True if anything changed.
+
+    Mutating rather than rebinding matters: ServerPanel.server is a recomposing
+    reactive, so assigning a fresh instance on every poll would rebuild all tabs
+    and discard unsaved edits.
+    """
+    changed = False
+    for field in dataclass_fields(ServerInstance):
+        new_value = getattr(source, field.name)
+        if getattr(target, field.name) != new_value:
+            setattr(target, field.name, new_value)
+            changed = True
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -659,7 +676,9 @@ class ScheduleTab(Widget):
         stored = _registry.get_server(self.server.name)
         if stored is None:
             return
-        self.server = stored
+        # Mutate in place — rebinding would detach this tab from the instance
+        # the panel and the other tabs share.
+        _sync_instance(self.server, stored)
         self.query_one("#sched-auto-backup", Switch).value = stored.auto_backup
         self.query_one("#sched-skip-unchanged", Switch).value = stored.skip_unchanged_backup
         self.query_one("#sched-auto-update", Switch).value = stored.auto_update
@@ -1498,10 +1517,27 @@ PlayerInputModal, ConfirmModal {
     # --- Polling ---
 
     def _poll_all(self) -> None:
+        # Pick up changes made outside the TUI (daemon auto-update, CLI edits).
+        # servers.json is rewritten in place, so a torn read just means this
+        # tick keeps the values it already had.
+        try:
+            stored = {s.name: s for s in _registry.list_servers()}
+        except Exception:
+            stored = {}
+
         lv = self.query_one("#server-list", ListView)
         for item in lv.query(ServerListItem):
+            fresh = stored.get(item.server.name)
+            if fresh is not None:
+                _sync_instance(item.server, fresh)
             item.refresh_indicator(_pm.is_running(item.server))
-        self.query_one(ServerPanel).poll_status()
+
+        panel = self.query_one(ServerPanel)
+        if panel.server is not None:
+            fresh = stored.get(panel.server.name)
+            if fresh is not None:
+                _sync_instance(panel.server, fresh)
+        panel.poll_status()
 
     # --- Events ---
 
