@@ -12,7 +12,6 @@ dependencies = [
     "requests==2.31.0",
     "tqdm==4.66.1",
     "textual>=0.61.0",
-    "schedule>=1.2.0",
 ]
 
 [project.scripts]

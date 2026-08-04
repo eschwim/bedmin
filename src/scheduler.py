@@ -14,8 +14,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import schedule
-
 import config
 from src.backup_manager import BackupManager
 from src.downloader import BedrockDownloader
@@ -25,20 +23,24 @@ from src.registry import ServerRegistry
 logger = logging.getLogger(__name__)
 
 DAEMON_PID_FILE = config.CONFIG_DIR / "daemon.pid"
-CONFIG_RELOAD_INTERVAL = 300  # re-read server registry every 5 minutes
+STATE_FILE = config.CONFIG_DIR / "scheduler_state.json"
+JOB_CHECK_INTERVAL = 60  # seconds between due-job checks
 
 
 class DaemonScheduler:
     """
     Runs in the foreground, managing server processes and scheduling backups/updates.
     Exposes a Unix socket at config.DAEMON_SOCKET for IPC with the CLI and TUI.
-    Re-reads the registry every CONFIG_RELOAD_INTERVAL seconds to pick up changes.
+    Re-reads the registry on every due-job check, so config changes take effect
+    without a restart. Last-run times persist in STATE_FILE so intervals survive
+    daemon restarts.
     """
 
     def __init__(self) -> None:
         self._registry = ServerRegistry(config.REGISTRY_FILE)
         self._pm = ProcessManager()
         self._bm = BackupManager()
+        self._state = self._load_state()
         self._stop = False
         # Maps server name → open PTY master fd (owned by daemon, used by relay threads)
         self._master_fds: dict[str, int] = {}
@@ -55,7 +57,7 @@ class DaemonScheduler:
         signal.signal(signal.SIGINT, self._handle_signal)
 
         logger.info("bedmin daemon started (PID %d)", os.getpid())
-        self._reload_jobs()
+        self._log_schedules()
         self._restart_stopped_servers()
 
         # IPC server runs in a daemon thread so it doesn't block the scheduler loop
@@ -64,14 +66,14 @@ class DaemonScheduler:
         )
         ipc_thread.start()
 
-        schedule.every(CONFIG_RELOAD_INTERVAL).seconds.do(self._reload_jobs)
-
+        last_check = 0.0
         try:
             while not self._stop:
-                schedule.run_pending()
+                if time.time() - last_check >= JOB_CHECK_INTERVAL:
+                    self._run_due_jobs()
+                    last_check = time.time()
                 time.sleep(10)
         finally:
-            schedule.clear()
             self._clear_pid()
             logger.info("bedmin daemon stopped")
 
@@ -79,40 +81,65 @@ class DaemonScheduler:
     # Job management
     # -------------------------------------------------------------------------
 
-    def _reload_jobs(self) -> None:
-        """Clear all scheduled jobs and re-register them from current server configs."""
-        schedule.clear("server")
+    def _load_state(self) -> dict:
+        """Per-server last-run timestamps, persisted across daemon restarts."""
+        try:
+            return json.loads(STATE_FILE.read_text())
+        except (OSError, ValueError):
+            return {}
 
-        servers = self._registry.list_servers()
-        if not servers:
-            logger.info("No servers registered; nothing to schedule.")
-            return
+    def _save_state(self) -> None:
+        registered = {s.name for s in self._registry.list_servers()}
+        self._state = {k: v for k, v in self._state.items() if k in registered}
+        STATE_FILE.write_text(json.dumps(self._state, indent=2))
 
-        count_backup = count_update = 0
-        for server in servers:
+    def _log_schedules(self) -> None:
+        for server in self._registry.list_servers():
             if server.auto_backup:
-                schedule.every(server.backup_interval_hours).hours.do(
-                    self._run_backup, server.name
-                ).tag("server")
-                count_backup += 1
                 logger.info(
-                    "Scheduled backup for '%s' every %dh",
+                    "Auto-backup enabled for '%s': every %dh",
                     server.name, server.backup_interval_hours,
                 )
             if server.auto_update:
-                schedule.every(server.update_interval_hours).hours.do(
-                    self._run_update, server.name
-                ).tag("server")
-                count_update += 1
                 logger.info(
-                    "Scheduled update for '%s' every %dh",
+                    "Auto-update enabled for '%s': every %dh",
                     server.name, server.update_interval_hours,
                 )
 
-        logger.info(
-            "Jobs loaded: %d backup, %d update across %d server(s)",
-            count_backup, count_update, len(servers),
-        )
+    def _run_due_jobs(self) -> None:
+        """Run any backup/update whose interval has elapsed since its last run.
+
+        The last-run time is recorded before the attempt, so a failing job
+        retries on its next interval rather than on every check.
+        """
+        now = time.time()
+        for server in self._registry.list_servers():
+            st = self._state.setdefault(server.name, {})
+            if server.auto_backup:
+                if "last_backup" not in st:
+                    # First time this server is scheduled: count from its
+                    # newest existing backup so we don't back up immediately
+                    # after every daemon restart.
+                    st["last_backup"] = self._latest_backup_time(server)
+                    self._save_state()
+                if now - st["last_backup"] >= server.backup_interval_hours * 3600:
+                    st["last_backup"] = now
+                    self._save_state()
+                    self._run_backup(server.name)
+            if server.auto_update:
+                if now - st.get("last_update_check", 0) >= server.update_interval_hours * 3600:
+                    st["last_update_check"] = now
+                    self._save_state()
+                    self._run_update(server.name)
+
+    def _latest_backup_time(self, server) -> float:
+        """Epoch time of the server's newest backup, or 0 if none exist."""
+        backups = self._bm.list_backups(server)
+        for b in backups:  # newest-first; skip entries without metadata
+            if b["created_at"]:
+                with contextlib.suppress(ValueError):
+                    return datetime.fromisoformat(b["created_at"]).timestamp()
+        return 0.0
 
     def _restart_stopped_servers(self) -> None:
         """Start any registered servers that are not currently running."""

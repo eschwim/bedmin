@@ -253,6 +253,7 @@ All state is stored under `~/.config/bedmin/`:
 | Path | Contents |
 |---|---|
 | `servers.json` | Server registry |
+| `scheduler_state.json` | Last-run times for scheduled backups/updates |
 | `daemon.pid` | Daemon process ID |
 | `daemon.sock` | IPC socket |
 | `logs/bedmin.log` | Daemon and CLI log |
