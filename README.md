@@ -73,7 +73,9 @@ All server lifecycle operations (start, stop, restart, run) go through the daemo
 bedmin daemon start          # Start in background
 bedmin daemon stop           # Stop
 bedmin daemon status         # Show status and scheduled jobs
+bedmin daemon run            # Run in the foreground (used by the systemd unit)
 bedmin daemon install --start  # Install as systemd user service and start
+bedmin daemon uninstall      # Stop, disable, and remove the systemd service
 ```
 
 Without the daemon running, `bedmin start`, `stop`, `restart`, and `run` will fail with a clear error.
@@ -86,7 +88,9 @@ For the daemon to survive reboots and log-outs (with lingering enabled):
 bedmin daemon install --start
 ```
 
-This writes `~/.config/systemd/user/bedmin.service` and enables it. View logs with:
+This writes `~/.config/systemd/user/bedmin.service` and enables it (pass
+`--no-enable` to install without enabling). Remove it again with
+`bedmin daemon uninstall`. View logs with:
 
 ```bash
 journalctl --user -u bedmin -f
@@ -94,11 +98,14 @@ journalctl --user -u bedmin -f
 
 ## CLI Reference
 
+All commands accept a global `--debug` flag (`bedmin --debug <command>`) that
+enables debug-level logging.
+
 ### Server management
 
 ```bash
 bedmin server create NAME [--port PORT] [--version VER] [--url URL] [--path DIR]
-bedmin server list
+bedmin server list [--json]
 bedmin server info NAME
 bedmin server configure NAME [OPTIONS]   # show or change per-server settings
 bedmin server delete NAME [--stop] [--yes] [--keep-files]
@@ -184,7 +191,7 @@ include the worlds, installed add-on packs, `server.properties`,
 
 ```bash
 bedmin backup create NAME [--label LABEL]
-bedmin backup list NAME
+bedmin backup list NAME [--json]
 bedmin backup restore NAME BACKUP_FILE [--yes]
 bedmin backup delete NAME BACKUP_FILE [--yes]
 ```
@@ -213,7 +220,7 @@ Install community add-ons (behavior packs and resource packs) into a server's wo
 
 ```bash
 bedmin addon install NAME path/to/addon.mcaddon
-bedmin addon list NAME
+bedmin addon list NAME [--json]
 bedmin addon remove NAME "Pack Name"    # or the pack id (uuid)
 ```
 
@@ -254,6 +261,10 @@ bedmin players permissions list NAME
 ```bash
 bedmin-tui
 ```
+
+The TUI polls the daemon and the server registry every couple of seconds, so
+server status and settings changed elsewhere (e.g. via the CLI or a scheduled
+auto-update) appear without restarting it.
 
 ### Layout
 
