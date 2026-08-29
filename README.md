@@ -11,7 +11,7 @@ A command-line manager for [Minecraft Bedrock Dedicated Server](https://www.mine
 - Scheduled auto-backup and auto-update via a background daemon
 - Install add-ons (`.mcaddon` / `.mcpack`) into a server's world
 - Whitelist and permission management
-- Interactive TUI with server overview, logs, players, backups, schedule config, and properties editor
+- Interactive TUI with server overview, logs, players, backups, add-ons, schedule config, and properties editor
 - systemd user service integration
 
 ## Requirements
@@ -259,7 +259,7 @@ bedmin-tui
 
 ```
 ┌─────────────┬──────────────────────────────────────────────────────┐
-│  Servers    │ Overview │ Logs │ Players │ Backups │ Schedule │ Props │
+│  Servers    │ Overview │ Logs │ Players │ Backups │ Addons │ Schedule │ Props │
 │             │                                                        │
 │  ● myserver │  [server details and controls]                        │
 │  ○ staging  │                                                        │
@@ -285,6 +285,7 @@ bedmin-tui
 - **Logs** — live-streaming log with colour-coded errors, warnings, and player events
 - **Players** — online players, whitelist management, permissions
 - **Backups** — list, create, restore, and delete backups
+- **Addons** — list the add-on packs active in the server's world, install an `.mcaddon`/`.mcpack` by entering its file path, and remove packs (the same operations as `bedmin addon`)
 - **Schedule** — enable auto-backup and auto-update, set their intervals, toggle skip-if-unchanged, and configure the tiered retention windows (the same settings as `bedmin server configure`)
 - **Properties** — edit `server.properties` with smart field types (dropdowns for enums, integer inputs with range validation, free text for everything else)
 

@@ -46,6 +46,7 @@ from textual.widgets import (
 
 import config
 from src import ipc
+from src.addon_manager import AddonError, AddonManager
 from src.backup_manager import BackupManager
 from src.downloader import BedrockDownloader
 from src.player_manager import PlayerManager
@@ -61,6 +62,7 @@ _registry = ServerRegistry(config.REGISTRY_FILE)
 _pm = ProcessManager()
 _bm = BackupManager()
 _plm = PlayerManager()
+_am = AddonManager()
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +601,54 @@ class BackupsTab(Widget):
 
 
 # ---------------------------------------------------------------------------
+# Addons tab
+# ---------------------------------------------------------------------------
+
+class AddonsTab(Widget):
+    """Add-on pack table with install/remove."""
+
+    def __init__(self, server: ServerInstance) -> None:
+        super().__init__()
+        self.server = server
+        self._addons: list[dict] = []
+
+    def compose(self) -> ComposeResult:
+        yield Label(
+            "[dim]Add-ons active in this server's world. The server must be "
+            "restarted after installing or removing.[/]",
+            id="addon-hint",
+        )
+        yield DataTable(id="addon-table", cursor_type="row")
+        with Horizontal(id="addon-action-bar"):
+            yield Button("Install", id="btn-addon-install", variant="success")
+            yield Button("Remove",  id="btn-addon-remove",  variant="error")
+            yield Button("Refresh", id="btn-addon-refresh", variant="default")
+
+    def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_columns("Name", "Type", "Version", "Pack ID")
+        self.refresh_data()
+
+    def refresh_data(self) -> None:
+        table = self.query_one(DataTable)
+        table.clear()
+        self._addons = _am.list_addons(self.server)
+        for a in self._addons:
+            table.add_row(
+                a["name"],
+                a["type"],
+                ".".join(str(v) for v in a["version"]),
+                a["pack_id"],
+            )
+
+    def get_selected_addon(self) -> dict | None:
+        row = self.query_one(DataTable).cursor_row
+        if row < 0 or row >= len(self._addons):
+            return None
+        return self._addons[row]
+
+
+# ---------------------------------------------------------------------------
 # Schedule tab
 # ---------------------------------------------------------------------------
 
@@ -883,6 +933,8 @@ class ServerPanel(Widget):
                 yield PlayersTab(s)
             with TabPane("Backups", id="tab-backups"):
                 yield BackupsTab(s)
+            with TabPane("Addons", id="tab-addons"):
+                yield AddonsTab(s)
             with TabPane("Schedule", id="tab-schedule"):
                 yield ScheduleTab(s)
             with TabPane("Properties", id="tab-properties"):
@@ -969,6 +1021,55 @@ class ServerPanel(Widget):
     def handle_backup_refresh(self) -> None:
         with contextlib.suppress(NoMatches):
             self.query_one(BackupsTab).refresh_data()
+
+    @on(Button.Pressed, "#btn-addon-install")
+    def handle_addon_install(self) -> None:
+        if self.server is None:
+            return
+        self.app.push_screen(
+            PlayerInputModal("Install Add-on", ["Path to .mcaddon / .mcpack file"]),
+            callback=self._on_addon_install_result,
+        )
+
+    @on(Button.Pressed, "#btn-addon-remove")
+    def handle_addon_remove(self) -> None:
+        if self.server is None:
+            return
+        try:
+            selected = self.query_one(AddonsTab).get_selected_addon()
+        except NoMatches:
+            return
+        if selected:
+            server, pack = self.server, selected
+
+            def _on_remove_confirmed(ok: bool | None) -> None:
+                if ok:
+                    self._do_addon_remove(server, pack)
+
+            self.app.push_screen(
+                ConfirmModal(
+                    f"Remove add-on [bold]{pack['name']}[/] ({pack['type']} pack)?\n"
+                    "Its files will be deleted from the server."
+                ),
+                callback=_on_remove_confirmed,
+            )
+
+    @on(Button.Pressed, "#btn-addon-refresh")
+    def handle_addon_refresh(self) -> None:
+        with contextlib.suppress(NoMatches):
+            self.query_one(AddonsTab).refresh_data()
+
+    def _on_addon_install_result(self, result: list[str] | None) -> None:
+        if result is None or self.server is None:
+            return
+        raw = result[0].strip() if result else ""
+        if not raw:
+            return
+        path = Path(raw).expanduser()
+        if not path.is_file():
+            self.app.notify(f"File not found: {path}", title="Install Failed", severity="error")
+            return
+        self._do_addon_install(self.server, path)
 
     @on(Button.Pressed, "#btn-wl-add")
     def handle_wl_add(self) -> None:
@@ -1162,6 +1263,41 @@ class ServerPanel(Widget):
             with contextlib.suppress(NoMatches):
                 self.app.call_from_thread(self.query_one(BackupsTab).refresh_data)
 
+    @work(thread=True, group="addon-ops")
+    def _do_addon_install(self, server: ServerInstance, addon_path: Path) -> None:
+        try:
+            results = _am.install(server, addon_path)
+            summary = ", ".join(
+                f"{r['name']} ({r['type']})" for r in results
+            )
+            message = f"Installed: {summary}"
+            if _pm.is_running(server):
+                message += "\nRestart the server to apply."
+            self.app.call_from_thread(self.app.notify, message, title="Add-on Installed")
+        except (AddonError, OSError) as exc:
+            self.app.call_from_thread(
+                self.app.notify, str(exc), title="Install Failed", severity="error"
+            )
+        finally:
+            with contextlib.suppress(NoMatches):
+                self.app.call_from_thread(self.query_one(AddonsTab).refresh_data)
+
+    @work(thread=True, group="addon-ops")
+    def _do_addon_remove(self, server: ServerInstance, pack: dict) -> None:
+        try:
+            _am.remove(server, pack["pack_id"])
+            message = f"Removed '{pack['name']}'"
+            if _pm.is_running(server):
+                message += "\nRestart the server to apply."
+            self.app.call_from_thread(self.app.notify, message, title="Add-on Removed")
+        except AddonError as exc:
+            self.app.call_from_thread(
+                self.app.notify, str(exc), title="Remove Failed", severity="error"
+            )
+        finally:
+            with contextlib.suppress(NoMatches):
+                self.app.call_from_thread(self.query_one(AddonsTab).refresh_data)
+
     @work(thread=True)
     def _do_wl_add(self, server: ServerInstance, name: str, xuid: str) -> None:
         try:
@@ -1264,7 +1400,7 @@ Tab.-active {
 }
 
 /* ── Ensure tab content fills available space ────────────────── */
-OverviewTab, LogsTab, PlayersTab, BackupsTab, ScheduleTab, PropertiesTab {
+OverviewTab, LogsTab, PlayersTab, BackupsTab, AddonsTab, ScheduleTab, PropertiesTab {
     height: 1fr;
 }
 
@@ -1336,6 +1472,27 @@ OverviewTab, LogsTab, PlayersTab, BackupsTab, ScheduleTab, PropertiesTab {
 }
 
 #backup-action-bar Button {
+    margin-right: 1;
+}
+
+/* ── Addons ─────────────────────────────────────────────────── */
+#addon-hint {
+    width: 1fr;
+    height: auto;
+    margin: 1 1 0 1;
+}
+
+#addon-table {
+    height: 1fr;
+    margin: 1 1 0 1;
+}
+
+#addon-action-bar {
+    height: 3;
+    margin: 0 1 1 1;
+}
+
+#addon-action-bar Button {
     margin-right: 1;
 }
 
