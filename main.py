@@ -11,6 +11,7 @@ import click
 
 import config
 from src import ipc
+from src.addon_manager import AddonError, AddonManager
 from src.backup_manager import BackupManager
 from src.downloader import BedrockDownloader, is_newer_version
 from src.log_manager import LogManager
@@ -630,6 +631,79 @@ def backup_delete(name: str, backup_file: str, yes: bool) -> None:
     except FileNotFoundError as exc:
         _err(str(exc))
         sys.exit(1)
+
+
+# ---------------------------------------------------------------------------
+# Addon group
+# ---------------------------------------------------------------------------
+
+@cli.group()
+def addon() -> None:
+    """Install and manage add-ons (.mcaddon / .mcpack)."""
+
+
+def _restart_hint(s: ServerInstance) -> None:
+    if _process_manager().is_running(s):
+        _info(f"Server '{s.name}' is running; restart it to apply the change:")
+        _info(f"  bedmin restart {s.name}")
+
+
+@addon.command("install")
+@click.argument("name")
+@click.argument("addon_file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def addon_install(name: str, addon_file: Path) -> None:
+    """Install every pack in an .mcaddon/.mcpack file into a server's world."""
+    s = _require(name)
+    try:
+        results = AddonManager().install(s, addon_file)
+    except (AddonError, OSError) as exc:
+        _err(str(exc))
+        sys.exit(1)
+
+    for r in results:
+        version = ".".join(str(v) for v in r["version"])
+        action = "Updated" if r["replaced"] else "Installed"
+        _ok(f"{action} {r['type']} pack '{r['name']}' v{version}")
+    _restart_hint(s)
+
+
+@addon.command("list")
+@click.argument("name")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON.")
+def addon_list(name: str, as_json: bool) -> None:
+    """List add-on packs active in a server's world."""
+    rows = AddonManager().list_addons(_require(name))
+    if as_json:
+        click.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        _info(f"No add-ons installed for '{name}'.")
+        return
+
+    header = f"  {'NAME':<32} {'TYPE':<9} {'VERSION':<10} {'PACK ID'}"
+    click.echo(click.style(header, bold=True))
+    click.echo("  " + "-" * 90)
+    for r in rows:
+        version = ".".join(str(v) for v in r["version"])
+        click.echo(f"  {r['name']:<32} {r['type']:<9} {version:<10} {r['pack_id']}")
+
+
+@addon.command("remove")
+@click.argument("name")
+@click.argument("pack")
+@click.option("--yes", is_flag=True, help="Skip confirmation.")
+def addon_remove(name: str, pack: str, yes: bool) -> None:
+    """Remove an add-on pack (by name or pack id) from a server's world."""
+    s = _require(name)
+    if not yes:
+        click.confirm(f"Remove add-on '{pack}' from '{name}'?", abort=True)
+    try:
+        removed = AddonManager().remove(s, pack)
+    except AddonError as exc:
+        _err(str(exc))
+        sys.exit(1)
+    _ok(f"Removed {removed['type']} pack '{removed['name']}' ({removed['pack_id']}).")
+    _restart_hint(s)
 
 
 # ---------------------------------------------------------------------------

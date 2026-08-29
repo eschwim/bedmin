@@ -9,6 +9,7 @@ A command-line manager for [Minecraft Bedrock Dedicated Server](https://www.mine
 - Send console commands to running servers
 - Live log streaming with colour-coded output
 - Scheduled auto-backup and auto-update via a background daemon
+- Install add-ons (`.mcaddon` / `.mcpack`) into a server's world
 - Whitelist and permission management
 - Interactive TUI with server overview, logs, players, backups, schedule config, and properties editor
 - systemd user service integration
@@ -177,7 +178,9 @@ deliberately, pass it explicitly with `--version`.
 
 ### Backups
 
-Backups are stored in `<server-dir>/backups/` as timestamped zip files.
+Backups are stored in `<server-dir>/backups/` as timestamped zip files. They
+include the worlds, installed add-on packs, `server.properties`,
+`allowlist.json`, and `permissions.json`.
 
 ```bash
 bedmin backup create NAME [--label LABEL]
@@ -203,6 +206,31 @@ bedmin server configure NAME --retention-daily 7 --retention-weekly 4 --retentio
 ```
 
 Any tier can be left unset or set to `0`. If `--retention-daily` is `0` (the default), no automatic pruning occurs and backups accumulate until deleted manually.
+
+### Add-ons
+
+Install community add-ons (behavior packs and resource packs) into a server's world:
+
+```bash
+bedmin addon install NAME path/to/addon.mcaddon
+bedmin addon list NAME
+bedmin addon remove NAME "Pack Name"    # or the pack id (uuid)
+```
+
+`install` accepts both `.mcaddon` files (bundles of packs, including nested
+`.mcpack` files) and single `.mcpack` files. Each pack is extracted into the
+server's `behavior_packs/` or `resource_packs/` directory and registered in
+the world's `world_behavior_packs.json` / `world_resource_packs.json`, which
+is what activates it. Installing an add-on that is already present upgrades
+it in place.
+
+Skin packs and world templates inside an archive are skipped — dedicated
+server worlds cannot use them.
+
+The server only reads the world pack files at startup, so restart the server
+after installing or removing add-ons. Add-ons that use scripting or other
+experimental features may additionally require the matching experiment to be
+enabled on the world (a world setting bedmin does not manage).
 
 ### Players
 

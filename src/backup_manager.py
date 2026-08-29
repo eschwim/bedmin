@@ -17,8 +17,17 @@ from src.server_instance import ServerInstance
 
 logger = logging.getLogger(__name__)
 
-# Paths relative to server root that are included in every backup
-_BACKUP_TARGETS = ["worlds", "server.properties", "allowlist.json", "permissions.json"]
+# Paths relative to server root that are included in every backup.
+# The pack dirs hold installed add-ons; without them a restored world would
+# reference packs that no longer exist.
+_BACKUP_TARGETS = [
+    "worlds",
+    "behavior_packs",
+    "resource_packs",
+    "server.properties",
+    "allowlist.json",
+    "permissions.json",
+]
 
 
 class BackupManager:
