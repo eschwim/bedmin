@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -96,6 +97,13 @@ class BackupManager:
         """
         Extract backup zip to the server directory.
         The server must be stopped before calling this.
+
+        Every backup target present in the archive is deleted from the server
+        directory before extraction. Extracting over the existing files would
+        leave behind LevelDB write-ahead logs created after the backup, and the
+        server replays those on startup, re-applying post-backup state (e.g. a
+        player's death) on top of the restored world. Targets absent from the
+        archive (older backups predate some of them) are left untouched.
         """
         if not backup_path.exists():
             raise FileNotFoundError(f"Backup not found: {backup_path}")
@@ -103,6 +111,18 @@ class BackupManager:
         logger.info("Restoring backup '%s' to '%s'...", backup_path.name, server.path)
         with ZipFile(backup_path) as zf:
             members = [m for m in zf.namelist() if m != BACKUP_METADATA_NAME]
+
+            for target_name in _BACKUP_TARGETS:
+                prefix = target_name + "/"
+                if not any(m == target_name or m.startswith(prefix) for m in members):
+                    continue
+                existing = server.path / target_name
+                if existing.is_dir():
+                    logger.info("Removing current '%s' before restore", target_name)
+                    shutil.rmtree(existing)
+                elif existing.exists():
+                    existing.unlink()
+
             for member in tqdm(members, desc="Restoring", unit="file"):
                 zf.extract(member, server.path)
 

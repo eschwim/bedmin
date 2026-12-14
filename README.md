@@ -196,6 +196,11 @@ bedmin backup restore NAME BACKUP_FILE [--yes]
 bedmin backup delete NAME BACKUP_FILE [--yes]
 ```
 
+`restore` fully replaces the current worlds, pack directories, and config files
+with the backup's copies (anything not in the backup, such as pack directories
+in backups made by older bedmin versions, is left untouched). The server must
+be stopped first.
+
 ### Backup retention
 
 Retention and deduplication are configured per-server via `bedmin server configure`.
